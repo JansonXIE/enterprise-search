@@ -1,6 +1,7 @@
 import { createOpenAI } from '@ai-sdk/openai';
 import { streamText, UIMessage } from 'ai';
 import { searchConfluence } from '@/services/confluence';
+import { searchJira } from '@/services/jira';
 
 // 使用 DeepSeek (兼容 OpenAI 接口)
 const deepseek = createOpenAI({
@@ -40,11 +41,16 @@ export async function POST(req: Request) {
 
     console.log('[API] Received query:', query);
 
-    // 1. Fetch data from internal Confluence (wiki)
-    const allResults = await searchConfluence(query);
+    // 1. Fetch data from internal Jira and Confluence concurrently
+    const [confluenceResults, jiraResults] = await Promise.all([
+      searchConfluence(query),
+      searchJira(query),
+    ]);
 
-    console.log(`[API] Confluence results: ${allResults.length}`);
-    console.log('[API] Confluence titles:', allResults.map((r) => r.title));
+    const allResults = [...confluenceResults, ...jiraResults];
+
+    console.log(`[API] Confluence results: ${confluenceResults.length}, Jira results: ${jiraResults.length}`);
+    console.log('[API] Titles:', allResults.map((r) => `[${r.source}] ${r.title}`));
 
     // 2. Build the context text
     let contextText = "No relevant documents found.";
@@ -52,16 +58,17 @@ export async function POST(req: Request) {
       contextText = allResults.map((r, i) => `[Document ${i + 1}] Source: ${r.source.toUpperCase()}\nTitle: ${r.title}\nURL: ${r.url}\nContent: ${r.content}`).join('\n\n');
     }
 
-    const systemPrompt = `You are a helpful, intelligent enterprise knowledge assistant. 
-Your primary task is to answer the user's question based strictly on the provided context retrieved from the internal Confluence (wiki) system.
+    const systemPrompt = `You are a helpful, intelligent enterprise knowledge assistant.
+Your primary task is to answer the user's question based strictly on the provided context retrieved from the internal Confluence (wiki) system and the internal Jira issue tracker.
 
 Context:
 ${contextText}
 
 Guidelines:
-1. If the answer is not contained in the Context, directly state that you cannot find the information in the internal wiki.
+1. If the answer is not contained in the Context, directly state that you cannot find the information in the internal wiki or Jira.
 2. Structure your answer using markdown for readability.
-3. VERY IMPORTANT: You MUST cite your sources. When you use information from a Document, append a citation like [Document X] inline. At the very end of your response, list the references with their URLs formatted as markdown links.`;
+3. Distinguish source types: Confluence documents are documentation pages; Jira documents are issues (bugs, requirements, support tickets) and may describe a problem rather than a final answer. When a Jira issue only reports a problem, say so and mention its status.
+4. VERY IMPORTANT: You MUST cite your sources. When you use information from a Document, append a citation like [Document X] inline. At the very end of your response, list the references with their URLs formatted as markdown links.`;
 
     // 3. Stream the response from the LLM
     const modelMessages = toModelMessages(messages);
