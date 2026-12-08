@@ -3,10 +3,10 @@ import { streamText, UIMessage } from 'ai';
 import { searchConfluence } from '@/services/confluence';
 import { searchJira } from '@/services/jira';
 
-// 使用 DeepSeek (兼容 OpenAI 接口)
-const deepseek = createOpenAI({
-  apiKey: process.env.DEEPSEEK_API_KEY,
-  baseURL: process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com',
+// 使用兼容 OpenAI 接口的大模型服务（DeepSeek / OpenAI / 其他兼容服务）
+const llm = createOpenAI({
+  apiKey: process.env.API_KEY,
+  baseURL: process.env.BASE_URL,
   compatibility: 'compatible', // 强制使用 Chat Completions API，而非 OpenAI Responses API
 });
 
@@ -74,7 +74,7 @@ Guidelines:
     const modelMessages = toModelMessages(messages);
     
     const result = streamText({
-      model: deepseek.chat('deepseek-chat'),
+      model: llm.chat(process.env.MODEL || 'deepseek-chat'),
       system: systemPrompt,
       messages: modelMessages,
     });
