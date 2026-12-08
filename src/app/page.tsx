@@ -53,10 +53,10 @@ export default function Home() {
         {!hasMessages && (
           <div className="w-full max-w-2xl text-center space-y-6 fade-in flex flex-col items-center justify-center mt-[-10vh]">
             <h1 className="text-4xl md:text-5xl font-bold tracking-tight text-transparent bg-clip-text bg-gradient-to-br from-gray-900 to-gray-500 dark:from-gray-100 dark:to-gray-500 pb-2">
-              What do you want to know?
+              你想了解什么？
             </h1>
             <p className="text-lg text-gray-500 dark:text-gray-400 max-w-xl mx-auto">
-              Search across internal Confluence documentation, Jira issues, and company knowledge using natural language.
+              使用自然语言搜索内部 Confluence 文档、Jira 问题以及公司知识库。
             </p>
           </div>
         )}
@@ -107,25 +107,7 @@ export default function Home() {
               <ArrowRight className="w-5 h-5" />
             </button>
           </form>
-          
-          {!hasMessages && (
-             <div className="mt-8 flex flex-wrap justify-center gap-3">
-               {[
-                  "Where is the V2.0 login API documentation?", 
-                  "Explain the V2.0 Authentication Architecture", 
-                  "What was the fix for the recent login issue?"
-               ].map((suggestion) => (
-                 <button 
-                  key={suggestion}
-                  type="button"
-                  onClick={() => setInput(suggestion)}
-                  className="px-4 py-2 bg-gray-100/80 hover:bg-gray-200 dark:bg-gray-800/80 dark:hover:bg-gray-700 text-sm rounded-full text-gray-700 dark:text-gray-300 transition-all cursor-pointer border border-transparent hover:border-gray-300 dark:hover:border-gray-600"
-                 >
-                   {suggestion}
-                 </button>
-               ))}
-             </div>
-          )}
+
         </div>
 
       </div>
