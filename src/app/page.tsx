@@ -35,11 +35,9 @@ export default function Home() {
 
   return (
     <main className="flex min-h-screen flex-col font-sans">
-      <header className="flex items-center justify-between p-4 border-b border-gray-200 dark:border-gray-800 bg-white/50 dark:bg-black/50 backdrop-blur-md sticky top-0 z-10 transition-colors">
-        <div className="flex items-center gap-2">
-          <Database className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-          <span className="font-semibold tracking-tight text-lg">Enterprise Search</span>
-        </div>
+      <header className="flex shrink-0 items-center gap-2 self-start px-6 py-5">
+        <Database className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+        <span className="font-semibold tracking-tight text-lg text-gray-900 dark:text-gray-100">Enterprise Search</span>
       </header>
 
       <div className={`flex flex-col items-center justify-center p-4 transition-all duration-700 w-full flex-1 ${hasMessages ? 'justify-start pt-8 pb-32' : ''}`}>
@@ -69,6 +67,9 @@ export default function Home() {
                       remarkPlugins={[remarkGfm]}
                       rehypePlugins={[rehypeRaw]}
                       components={{
+                        a: ({ node, ...props }) => (
+                          <a {...props} target="_blank" rel="noopener noreferrer" />
+                        ),
                         table: ({ node, ...props }) => (
                           <div className="table-wrapper">
                             <table {...props} />
