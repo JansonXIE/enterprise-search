@@ -15,6 +15,88 @@ function formatDocRefs(text: string): string {
     .replace(/\[Document\s+(\d+)\]/g, (_match, num) => `<sup class="doc-ref">[${num}]</sup>`);
 }
 
+// 用制表符对齐的伪表格（模型有时不用 | 语法）转成 GFM 表格
+function tabsToGfmTables(text: string): string {
+  const lines = text.split('\n');
+  const out: string[] = [];
+  let i = 0;
+  let inFence = false;
+
+  const toRow = (line: string) =>
+    `| ${line.split('\t').map((c) => c.trim().replace(/\|/g, '\\|')).join(' | ')} |`;
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    // 代码块内的制表符属于原始内容，不转换
+    if (line.trim().startsWith('```')) {
+      inFence = !inFence;
+      out.push(line);
+      i++;
+      continue;
+    }
+    if (inFence) {
+      out.push(line);
+      i++;
+      continue;
+    }
+
+    if (line.split('\t').length >= 2) {
+      const block: string[] = [];
+      while (i < lines.length && !lines[i].trim().startsWith('```') && lines[i].split('\t').length >= 2) {
+        block.push(lines[i]);
+        i++;
+      }
+      if (block.length >= 2) {
+        const width = Math.max(...block.map((l) => l.split('\t').length));
+        const sep = `| ${Array(width).fill('---').join(' | ')} |`;
+        out.push(toRow(block[0]), sep, ...block.slice(1).map(toRow), '');
+        continue;
+      }
+      // 单行不成表，原样保留
+      out.push(block[0]);
+      continue;
+    }
+
+    out.push(line);
+    i++;
+  }
+  return out.join('\n');
+}
+
+// 补上缺失的分隔行，否则 GFM 不会把它渲染成表格
+function repairPipeTables(text: string): string {
+  const lines = text.split('\n');
+  const out: string[] = [];
+  const isRow = (s: string) => s.length > 2 && s.startsWith('|') && s.endsWith('|');
+  const isDelimiter = (s: string) => /^\|[\s:|-]+\|$/.test(s) && s.includes('-');
+  let inTable = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    out.push(lines[i]);
+
+    if (!isRow(trimmed)) {
+      inTable = false;
+      continue;
+    }
+    // 只在表头行之后补一次分隔行，且仅当下一行也是数据行
+    if (!inTable) {
+      inTable = true;
+      const next = (lines[i + 1] ?? '').trim();
+      if (isRow(next) && !isDelimiter(next)) {
+        const width = trimmed.split('|').length - 2;
+        out.push(`| ${Array(width).fill('---').join(' | ')} |`);
+      }
+    }
+  }
+  return out.join('\n');
+}
+
+function normalizeMarkdown(text: string): string {
+  return formatDocRefs(repairPipeTables(tabsToGfmTables(text)));
+}
+
 export default function Home() {
   const { messages, sendMessage, status } = useChat();
   const [input, setInput] = useState('');
@@ -71,8 +153,18 @@ export default function Home() {
                   </h2>
                 ) : (
                   <div className="markdown-content text-gray-800 dark:text-gray-200">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeRaw]}>
-                      {formatDocRefs(typeof m.content === 'string' ? m.content : m.parts?.filter((p: any) => p.type === 'text').map((p: any) => p.text).join(''))}
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      rehypePlugins={[rehypeRaw]}
+                      components={{
+                        table: ({ node, ...props }) => (
+                          <div className="table-wrapper">
+                            <table {...props} />
+                          </div>
+                        ),
+                      }}
+                    >
+                      {normalizeMarkdown(typeof m.content === 'string' ? m.content : m.parts?.filter((p: any) => p.type === 'text').map((p: any) => p.text).join(''))}
                     </ReactMarkdown>
                   </div>
                 )}

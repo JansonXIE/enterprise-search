@@ -94,6 +94,58 @@ body {
   padding: 0;
   color: inherit;
 }
+/* Tables: Tailwind Preflight strips all borders/padding, so restate them here */
+.markdown-content .table-wrapper {
+  width: 100%;
+  overflow-x: auto;
+  margin: 1rem 0;
+  border: 1px solid #e5e7eb;
+  border-radius: 0.5rem;
+}
+.dark .markdown-content .table-wrapper {
+  border-color: #374151;
+}
+.markdown-content table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+.markdown-content thead {
+  background-color: #f9fafb;
+}
+.dark .markdown-content thead {
+  background-color: #1f2937;
+}
+.markdown-content th,
+.markdown-content td {
+  border-bottom: 1px solid #e5e7eb;
+  border-right: 1px solid #e5e7eb;
+  padding: 0.5rem 0.875rem;
+  text-align: left;
+  vertical-align: top;
+}
+.dark .markdown-content th,
+.dark .markdown-content td {
+  border-color: #374151;
+}
+.markdown-content th:last-child,
+.markdown-content td:last-child {
+  border-right: none;
+}
+.markdown-content tbody tr:last-child td {
+  border-bottom: none;
+}
+.markdown-content th {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.markdown-content tbody tr:nth-child(even) {
+  background-color: #fafafa;
+}
+.dark .markdown-content tbody tr:nth-child(even) {
+  background-color: #111827;
+}
 .markdown-content sup.doc-ref {
   font-size: 0.7em;
   color: #6b7280;

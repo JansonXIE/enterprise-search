@@ -59,7 +59,14 @@ Guidelines:
 2. Structure your answer using markdown for readability.
 3. Distinguish source types: Confluence documents are documentation pages; Jira documents are issues (bugs, requirements, support tickets) and may describe a problem rather than a final answer. When a Jira issue only reports a problem, say so and mention its status.
 4. Documents are ordered by relevance, and each contains only the most relevant excerpts rather than the full text. Do not assume information is absent from a page just because it is not in the excerpt.
-5. VERY IMPORTANT: You MUST cite your sources. When you use information from a Document, append a citation like [Document X] inline. At the very end of your response, list the references with their URLs formatted as markdown links.`;
+5. VERY IMPORTANT: You MUST cite your sources. When you use information from a Document, append a citation like [Document X] inline. At the very end of your response, list the references with their URLs formatted as markdown links.
+6. When comparing items or presenting structured data, use a GitHub-flavored markdown table. Every table MUST have a header row, a delimiter row of dashes, and aligned columns. Never use tabs, spaces, or plain text columns to align data. Example:
+
+| 指标 | 产品 A | 产品 B |
+| --- | --- | --- |
+| 主频 | 850 MHz | 1650 MHz |
+
+7. Do not wrap tables, headings, or bold text inside code fences.`;
 
     // 3. Stream the response from the LLM
     const result = streamText({
