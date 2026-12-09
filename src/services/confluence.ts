@@ -1,85 +1,160 @@
-import { SearchResult } from './types';
+import { fetchWithTimeout, htmlToText, sanitizeTerm } from './text';
+import { scoreDocuments } from './rerank';
+import type { SearchPlan, SearchResult } from './types';
 
-export async function searchConfluence(query: string): Promise<SearchResult[]> {
+// 每条召回查询返回的页面数
+const RECALL_LIMIT = 10;
+// AND 查询最多组合的关键词数
+const MAX_AND_TERMS = 3;
+// 粗排后抓取正文的页面数
+const FETCH_BODY_TOP_N = 5;
+// 单页正文最大字符数（超出部分截断，重排时再切段挑选）
+const MAX_BODY_CHARS = 30000;
+const RRF_K = 60;
+
+function getConfig(): { baseUrl: string; headers: HeadersInit } | null {
   // 去除末尾斜杠，避免拼接出 //rest/api 导致 401
   const baseUrl = process.env.CONFLUENCE_URL?.replace(/\/+$/, '');
   if (!baseUrl) {
-    console.warn('Confluence URL not configured');
-    return [];
+    console.warn('[Confluence] CONFLUENCE_URL not configured');
+    return null;
   }
-
-  // 根据环境变量判断使用 Basic Auth (云版) 还是 Bearer Token (私有化版)
-  const headers: HeadersInit = {
-    'Accept': 'application/json'
-  };
-
+  const headers: Record<string, string> = { Accept: 'application/json' };
   // 优先使用 Bearer PAT（私有化部署）。放在最前，避免残留的系统环境变量
   // CONFLUENCE_API_TOKEN/EMAIL 抢先走 Basic Auth 分支导致 401。
   if (process.env.CONFLUENCE_PAT) {
-    const pat = process.env.CONFLUENCE_PAT.trim();
-    headers['Authorization'] = `Bearer ${pat}`;
+    headers.Authorization = `Bearer ${process.env.CONFLUENCE_PAT.trim()}`;
   } else if (process.env.CONFLUENCE_API_TOKEN && process.env.CONFLUENCE_EMAIL) {
     const credentials = Buffer.from(`${process.env.CONFLUENCE_EMAIL}:${process.env.CONFLUENCE_API_TOKEN}`).toString('base64');
-    headers['Authorization'] = `Basic ${credentials}`;
+    headers.Authorization = `Basic ${credentials}`;
   } else {
-    console.warn('Confluence credentials not configured');
-    return [];
+    console.warn('[Confluence] Credentials not configured');
+    return null;
   }
+  return { baseUrl, headers };
+}
 
+function cleanTitle(s: string): string {
+  return htmlToText((s || '').replace(/@@@(end)?hl@@@/g, ''));
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type RawResult = any;
+
+async function runCql(
+  baseUrl: string,
+  headers: HeadersInit,
+  cql: string,
+  label: string,
+): Promise<RawResult[]> {
+  const url = `${baseUrl}/rest/api/search?cql=${encodeURIComponent(cql)}&limit=${RECALL_LIMIT}&excerpt=highlight`;
   try {
-    // 使用 CQL 进行搜索：
-    // - text 匹配对中文分词/相关性更好（siteSearch 会偏向标题，漏掉正文命中的页面）
-    // - 仅搜索页面和博客（排除 attachment / comment 等噪音）
-    // - limit 限制返回数量
-    // - excerpt=highlight 让接口返回带高亮的正文摘要
-    const cql = `text ~ "${query}" and type in (page, blogpost)`;
-    const searchUrl = `${baseUrl}/rest/api/search?cql=${encodeURIComponent(cql)}&limit=8&excerpt=highlight`;
-    console.log('[Confluence] Request URL:', searchUrl);
-
-    const res = await fetch(searchUrl, {
-      method: 'GET',
-      headers,
-    });
-
+    const res = await fetchWithTimeout(url, { headers });
     if (!res.ok) {
       const body = await res.text();
-      console.error(`[Confluence] API error: ${res.status} ${res.statusText}`, body.slice(0, 300));
+      console.error(`[Confluence] ${label} ${res.status} for CQL: ${cql}`, body.slice(0, 300));
       return [];
     }
-
     const data = await res.json();
-    console.log(`[Confluence] Found ${data.results?.length ?? 0} results for "${query}"`);
+    return data.results || [];
+  } catch (error) {
+    console.error(`[Confluence] ${label} failed for CQL: ${cql}`, (error as Error).message);
+    return [];
+  }
+}
 
-    // 清理 Confluence 返回文本中的 HTML 标签和高亮标记（@@@hl@@@ / @@@endhl@@@）
-    const cleanText = (s: string): string =>
-      (s || '')
-        .replace(/@@@hl@@@/g, '')
-        .replace(/@@@endhl@@@/g, '')
-        .replace(/<[^>]*>?/gm, '')
-        .replace(/&hellip;/g, '…')
-        .replace(/&amp;/g, '&')
-        .replace(/&nbsp;/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
+async function fetchBody(baseUrl: string, headers: HeadersInit, id: string): Promise<string | null> {
+  try {
+    const res = await fetchWithTimeout(`${baseUrl}/rest/api/content/${encodeURIComponent(id)}?expand=body.storage`, { headers });
+    if (!res.ok) {
+      console.warn(`[Confluence] Body fetch ${res.status} for page ${id}`);
+      return null;
+    }
+    const data = await res.json();
+    const text = htmlToText(data.body?.storage?.value || '');
+    return text.length > MAX_BODY_CHARS ? text.slice(0, MAX_BODY_CHARS) : text;
+  } catch (error) {
+    console.warn(`[Confluence] Body fetch failed for page ${id}:`, (error as Error).message);
+    return null;
+  }
+}
 
-    // 解析并映射 Confluence API 返回的数据结构
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const results: SearchResult[] = (data.results || []).map((item: any) => {
-      const title = cleanText(item.title || item.content?.title);
+/**
+ * 多路召回 → RRF 融合 → 粗排 → 抓取前 N 篇正文。
+ */
+export async function searchConfluence(plan: SearchPlan): Promise<SearchResult[]> {
+  const config = getConfig();
+  if (!config) return [];
+  const { baseUrl, headers } = config;
+
+  const keywords = plan.keywords.map(sanitizeTerm).filter(Boolean);
+  const expansions = plan.expansions.map(sanitizeTerm).filter(Boolean);
+  const keys = plan.issueKeys.map(sanitizeTerm).filter(Boolean);
+  if (keywords.length === 0 && keys.length === 0) return [];
+
+  const scope = 'type in (page, blogpost)';
+  // AND 组合词太多时极易归零，只取最重要的几个
+  const core = keywords.slice(0, MAX_AND_TERMS);
+  // 多路召回：精确（标题全命中）、中等（正文全命中）、宽松（任一词命中，含扩展词和 issue key）
+  // 注意：title ~ "a b" 会被当成短语，必须拆成多个条件
+  const queries: Array<{ label: string; cql: string }> = [];
+  if (core.length > 0) {
+    queries.push({ label: 'title-and', cql: `${core.map((t) => `title ~ "${t}"`).join(' and ')} and ${scope}` });
+    queries.push({ label: 'text-and', cql: `${core.map((t) => `text ~ "${t}"`).join(' and ')} and ${scope}` });
+  }
+  const anyTerms = [...new Set([...keywords, ...expansions, ...keys])];
+  if (anyTerms.length > 1 || keywords.length === 0) {
+    queries.push({
+      label: 'text-or',
+      cql: `(${anyTerms.map((t) => `text ~ "${t}"`).join(' or ')}) and ${scope}`,
+    });
+  }
+
+  const started = Date.now();
+  const lists = await Promise.all(queries.map((q) => runCql(baseUrl, headers, q.cql, q.label)));
+
+  // RRF 融合：在多路查询中都排得靠前的页面得分更高
+  const fused = new Map<string, { item: RawResult; rrf: number }>();
+  lists.forEach((list) =>
+    list.forEach((item, rank) => {
+      const id = String(item.content?.id || item.id || item.url);
+      const entry = fused.get(id);
+      const add = 1 / (RRF_K + rank);
+      if (entry) entry.rrf += add;
+      else fused.set(id, { item, rrf: add });
+    }),
+  );
+
+  const candidates: SearchResult[] = [...fused.entries()]
+    .sort((a, b) => b[1].rrf - a[1].rrf)
+    .map(([id, { item }], recallRank) => {
+      const title = cleanTitle(item.title || item.content?.title);
+      const space = item.resultGlobalContainer?.title;
+      const modified = item.lastModified?.slice(0, 10);
       return {
-        id: item.content?.id || item.id,
+        id,
         title,
-        // 拼接完整的页面访问 URL（优先使用内容的 webui 链接）
         url: `${baseUrl}${item.content?._links?.webui || item.url}`,
-        // 提取内容摘要（去掉 HTML/高亮标记），空则回退到标题
-        content: item.excerpt ? cleanText(item.excerpt) || title : title,
         source: 'confluence' as const,
+        content: cleanTitle(item.excerpt || '') || title,
+        meta: [space && `Space: ${space}`, modified && `Last modified: ${modified}`].filter(Boolean).join(' | '),
+        recallRank,
       };
     });
 
-    return results;
-  } catch (error) {
-    console.error('[Confluence] Failed to search:', error);
-    return [];
-  }
+  // 粗排后只抓取前 N 篇的正文，其余保留摘要，控制请求量和延迟
+  const coarse = scoreDocuments(plan, candidates);
+  const order = candidates.map((_, i) => i).sort((a, b) => coarse[b] - coarse[a]);
+  const top = order.slice(0, FETCH_BODY_TOP_N);
+  const bodies = await Promise.all(top.map((i) => fetchBody(baseUrl, headers, candidates[i].id)));
+  top.forEach((i, k) => {
+    const body = bodies[k];
+    if (body) candidates[i].content = body;
+  });
+
+  console.log(
+    `[Confluence] ${candidates.length} candidates from ${queries.map((q, i) => `${q.label}=${lists[i].length}`).join(', ')}; ` +
+      `bodies ${bodies.filter(Boolean).length}/${top.length}; ${Date.now() - started}ms`,
+  );
+  return candidates;
 }
