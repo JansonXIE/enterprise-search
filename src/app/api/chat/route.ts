@@ -6,6 +6,9 @@ import { formatContext, retrieve } from '@/services/search';
 // Adjust this depending on your hosting provider
 export const maxDuration = 60;
 
+// 客户端已断开（关页面/切走），499 只是给我们自己的日志看的，浏览器不会读到
+const abortedResponse = () => new Response(null, { status: 499 });
+
 // 从 UIMessage 中提取纯文本内容
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function extractText(message: any): string {
@@ -40,7 +43,9 @@ export async function POST(req: Request) {
     console.log('[API] Received query:', modelMessages[modelMessages.length - 1].content);
 
     // 1. 结合对话历史，把问题改写成检索计划（补全指代、分词、同义扩展）
-    const plan = await rewriteQuery(modelMessages);
+    const plan = await rewriteQuery(modelMessages, req.signal);
+    // 用户中途关掉页面就没必要继续召回和生成，省下上游开销
+    if (req.signal.aborted) return abortedResponse();
 
     // 2. 并行召回 Confluence + Jira，段落级重排后截取到上下文预算内
     const docs = plan.needSearch ? await retrieve(plan) : [];
@@ -69,14 +74,18 @@ Guidelines:
 7. Do not wrap tables, headings, or bold text inside code fences.`;
 
     // 3. Stream the response from the LLM
+    // abortSignal：客户端断开时立刻停止上游生成，避免继续计费烧 token
     const result = streamText({
       model: chatModel,
       system: systemPrompt,
       messages: modelMessages,
+      abortSignal: req.signal,
     });
 
     return result.toUIMessageStreamResponse();
   } catch (error) {
+    // 客户端主动断开不算服务端错误，不打错误日志也不回 500
+    if (req.signal.aborted) return abortedResponse();
     console.error('Error in chat route:', error);
     return new Response(JSON.stringify({ error: 'Failed to process request' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
   }

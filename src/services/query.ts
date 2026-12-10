@@ -113,8 +113,9 @@ function parsePlan(raw: string, query: string): SearchPlan | null {
 
 /**
  * 用 LLM 把对话改写成检索计划；失败或超时时退化为本地分词。
+ * signal 为客户端断开信号，与固定的 10s 超时一起生效。
  */
-export async function rewriteQuery(history: ChatTurn[]): Promise<SearchPlan> {
+export async function rewriteQuery(history: ChatTurn[], signal?: AbortSignal): Promise<SearchPlan> {
   const last = history[history.length - 1]?.content?.trim() || '';
   if (!last) return fallbackPlan(last);
 
@@ -123,6 +124,7 @@ export async function rewriteQuery(history: ChatTurn[]): Promise<SearchPlan> {
     .map((m) => `${m.role === 'user' ? '用户' : '助手'}：${clip(m.content, HISTORY_CHARS_PER_TURN)}`)
     .join('\n');
 
+  const timeout = AbortSignal.timeout(REWRITE_TIMEOUT_MS);
   const started = Date.now();
   try {
     const { text } = await generateText({
@@ -131,7 +133,7 @@ export async function rewriteQuery(history: ChatTurn[]): Promise<SearchPlan> {
       prompt: `对话历史：\n${transcript}\n\n请输出用户最后一个问题的检索计划 JSON。`,
       temperature: 0,
       maxOutputTokens: 400,
-      abortSignal: AbortSignal.timeout(REWRITE_TIMEOUT_MS),
+      abortSignal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     const plan = parsePlan(text, last);
     if (plan) {

@@ -1,0 +1,47 @@
+# 多副本 + nginx 反代。
+# 应用本身无状态（对话历史存在浏览器里），所以直接横向扩副本即可。
+#
+# 用法：
+#   docker compose up -d --build
+#   docker compose logs -f nginx
+#
+# 只对外暴露 nginx 的 8080，应用容器不映射端口。
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: Dockerfile
+  # 凭据只在运行时注入，不进镜像
+  env_file:
+    - .env
+  environment:
+    NODE_ENV: production
+    # 每个副本对 Confluence / Jira 的在途请求上限。
+    # 副本数 × 该值 才是打到 wiki 上的总并发，别调太大。
+    SEARCH_CONCURRENCY: ${SEARCH_CONCURRENCY:-6}
+  restart: unless-stopped
+  deploy:
+    resources:
+      limits:
+        # 单请求 rerank 峰值约 35MB 堆，留出足够余量
+        memory: 1g
+
+services:
+  app1:
+    <<: *app
+  app2:
+    <<: *app
+  app3:
+    <<: *app
+
+  nginx:
+    image: nginx:1.27-alpine
+    depends_on:
+      - app1
+      - app2
+      - app3
+    ports:
+      - "8080:80"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
+    restart: unless-stopped

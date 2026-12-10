@@ -1,0 +1,20 @@
+# 依赖和构建产物在镜像里重新生成
+node_modules
+.next
+*.tsbuildinfo
+next-env.d.ts
+
+# 凭据绝对不能进镜像，运行时由 env_file 注入
+.env
+.env.*
+!.env.example
+
+.git
+.gitignore
+README.md
+
+# 部署文件本身不需要进构建上下文
+Dockerfile
+.dockerignore
+docker-compose.yml
+deploy/nginx.conf
