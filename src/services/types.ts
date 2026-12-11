@@ -14,6 +14,17 @@ export interface SearchPlan {
   expansions: string[];
   /** 问题中出现的 Jira issue key */
   issueKeys: string[];
+  /**
+   * 结构化 JQL 过滤子句（只含 assignee/status/project 等字段条件，不含全文检索），
+   * 如 `assignee = "谢剑醒" AND statusCategory != Done`。
+   * 由改写阶段从「谁在看哪类单」这类约束里抽取，非法则丢弃。
+   */
+  jiraJql?: string;
+  /**
+   * 用户点名要查的数据源（"jira 单"/"wiki 文档"）。命中时重排会偏向该来源，
+   * 否则 Jira 的问题单总是被正文更长、字面更匹配的 wiki 页面挤掉。
+   */
+  prefer?: Source;
 }
 
 /**
@@ -30,6 +41,8 @@ export interface SearchResult {
   meta?: string;
   /** 在本来源召回结果中的名次（0 起），用作重排时的先验 */
   recallRank: number;
+  /** 置顶权重：直接点名的 issue、结构化过滤命中的单不参与词法竞争，直接进上下文 */
+  pin?: number;
 }
 
 /**

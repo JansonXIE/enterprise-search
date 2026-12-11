@@ -3,7 +3,11 @@ import { scoreDocuments } from './rerank';
 import type { SearchPlan, SearchResult } from './types';
 
 // 每条召回查询返回的页面数
-const RECALL_LIMIT = 10;
+const RECALL_LIMIT = 15;
+// 单路关键词召回条数：一个词单独成路，条目多取一些才能覆盖写法差异
+const TERM_LIMIT = 15;
+// 最多开几条单路召回
+const MAX_TERM_ROUTES = 5;
 // AND 查询最多组合的关键词数
 const MAX_AND_TERMS = 3;
 // 粗排后抓取正文的页面数
@@ -46,8 +50,9 @@ async function runCql(
   headers: HeadersInit,
   cql: string,
   label: string,
+  limit = RECALL_LIMIT,
 ): Promise<RawResult[]> {
-  const url = `${baseUrl}/rest/api/search?cql=${encodeURIComponent(cql)}&limit=${RECALL_LIMIT}&excerpt=highlight`;
+  const url = `${baseUrl}/rest/api/search?cql=${encodeURIComponent(cql)}&limit=${limit}&excerpt=highlight`;
   try {
     const res = await fetchWithTimeout(url, { headers });
     if (!res.ok) {
@@ -97,21 +102,29 @@ export async function searchConfluence(plan: SearchPlan): Promise<SearchResult[]
   const core = keywords.slice(0, MAX_AND_TERMS);
   // 多路召回：精确（标题全命中）、中等（正文全命中）、宽松（任一词命中，含扩展词和 issue key）
   // 注意：title ~ "a b" 会被当成短语，必须拆成多个条件
-  const queries: Array<{ label: string; cql: string }> = [];
+  const queries: Array<{ label: string; cql: string; limit: number }> = [];
   if (core.length > 0) {
-    queries.push({ label: 'title-and', cql: `${core.map((t) => `title ~ "${t}"`).join(' and ')} and ${scope}` });
-    queries.push({ label: 'text-and', cql: `${core.map((t) => `text ~ "${t}"`).join(' and ')} and ${scope}` });
+    queries.push({ label: 'title-and', cql: `${core.map((t) => `title ~ "${t}"`).join(' and ')} and ${scope}`, limit: RECALL_LIMIT });
+    if (core.length > 1) {
+      queries.push({ label: 'text-and', cql: `${core.map((t) => `text ~ "${t}"`).join(' and ')} and ${scope}`, limit: RECALL_LIMIT });
+    }
   }
   const anyTerms = [...new Set([...keywords, ...expansions, ...keys])];
+  // 逐词单独召回：扩展词（如 oom、ethernet）往往出现在标题完全不相关的页面上，
+  // 只靠 OR 查询会被高频词的结果挤到后面。
+  for (const term of anyTerms.slice(0, MAX_TERM_ROUTES)) {
+    queries.push({ label: `term:${term}`, cql: `text ~ "${term}" and ${scope}`, limit: TERM_LIMIT });
+  }
   if (anyTerms.length > 1 || keywords.length === 0) {
     queries.push({
       label: 'text-or',
       cql: `(${anyTerms.map((t) => `text ~ "${t}"`).join(' or ')}) and ${scope}`,
+      limit: RECALL_LIMIT,
     });
   }
 
   const started = Date.now();
-  const lists = await Promise.all(queries.map((q) => runCql(baseUrl, headers, q.cql, q.label)));
+  const lists = await Promise.all(queries.map((q) => runCql(baseUrl, headers, q.cql, q.label, q.limit)));
 
   // RRF 融合：在多路查询中都排得靠前的页面得分更高
   const fused = new Map<string, { item: RawResult; rrf: number }>();

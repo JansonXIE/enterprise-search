@@ -9,6 +9,8 @@ const MAX_PASSAGES_PER_DOC = 3;
 const MAX_DOCS = 8;
 // 词法相关性与召回名次先验的融合权重
 const LEXICAL_WEIGHT = 0.75;
+// 用户点名来源的加成：足以让该来源占据多数名额，但不至于让另一个来源彻底消失
+const SOURCE_BOOST = 0.3;
 // RRF 常数
 const RRF_K = 60;
 
@@ -82,20 +84,28 @@ export function rerank(plan: SearchPlan, docs: SearchResult[]): RankedDocument[]
     });
   });
 
-  // 标题拼进每个段落参与打分：标题命中说明整篇都相关
-  const scoringTexts = passages.map((p) => `${docs[p.docIndex].title}\n${p.text}`);
+  // 标题和元信息拼进每个段落参与打分：标题/指派人对上了说明整篇都相关。
+  // 元信息必须算进来——「搜某人未解决的单」时关键词只出现在 assignee 字段里，
+  // 正文里根本没有，不参与打分这些单会被当成零相关直接丢掉。
+  const scoringTexts = passages.map(
+    (p) => `${docs[p.docIndex].title}\n${docs[p.docIndex].meta || ''}\n${p.text}`,
+  );
   const raw = bm25Scores(weights, scoringTexts.map(tokenize)).map(
     (s, i) => s + phraseBonus(scoringTexts[i], plan),
   );
   const lexical = normalize(raw);
   const prior = normalize(passages.map((p) => 1 / (RRF_K + docs[p.docIndex].recallRank)));
-  // 用户直接点名的 issue 必须进入上下文
+  // 用户直接点名的 issue、结构化过滤（指派人/状态）命中的单必须进入上下文，
+  // 它们的内容里往往不含检索词，纯词法打分会被无关却"字面命中"的文档挤掉
   const pinned = new Set(plan.issueKeys.map((k) => k.toUpperCase()));
   passages.forEach((p, i) => {
+    const doc = docs[p.docIndex];
     p.lexical = raw[i];
     p.score = LEXICAL_WEIGHT * lexical[i] + (1 - LEXICAL_WEIGHT) * prior[i];
-    if (docs[p.docIndex].source === 'jira' && pinned.has(docs[p.docIndex].id.toUpperCase())) {
-      p.score += 1;
+    if (plan.prefer && doc.source === plan.prefer) p.score += SOURCE_BOOST;
+    const pin = doc.source === 'jira' && pinned.has(doc.id.toUpperCase()) ? 1 : doc.pin || 0;
+    if (pin > 0) {
+      p.score += pin;
       p.lexical = Math.max(p.lexical, 1);
     }
   });

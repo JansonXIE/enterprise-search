@@ -134,6 +134,10 @@ export function stableKey(parts: string[]): string {
 export interface SearchTerms {
   keywords: string[];
   issueKeys: string[];
+  /** 结构化 JQL 过滤子句：同一批关键词配不同过滤条件必须分开缓存 */
+  jiraJql?: string;
+  /** 来源偏好：只影响重排，但重排结果也走同一个 key */
+  prefer?: string;
 }
 
 /**
@@ -145,16 +149,27 @@ export interface SearchTerms {
 const KEY_TERMS = 2;
 
 /**
- * 检索缓存的 key：只用最重要的几个关键词 + issue key。
+ * 检索缓存的 key：最重要的几个关键词 + issue key + 结构化过滤条件。
  *
  * 刻意排除 expansions 和 standaloneQuery：它们由 LLM 改写生成，抖得更厉害
  * （实测同一个问题两次分别给出 "firmware flashing" 和 "firmware flash"，
  * temperature 0 也挡不住）。把它们放进 key，缓存几乎永远命中不了。
+ *
+ * 但 jiraJql / prefer 必须进 key：「谢剑醒未解决的」和「谢剑醒已解决的」关键词
+ * 完全一样，过滤条件不同就是不同的问题，混用会把上一次的结果原样返回。
  *
  * 代价是：关键词更多的那次提问会复用关键词较少那次的重排结果。
  * 两者是同主题的检索，差别只在段落排序的细微末节；
  * 换来的是热门问题只打一次 Confluence / Jira。
  */
 export function cacheKey(terms: SearchTerms): string {
-  return stableKey([...terms.keywords.slice(0, KEY_TERMS), ...terms.issueKeys]);
+  const filter = (terms.jiraJql || '').replace(/\s+/g, ' ').trim();
+  return stableKey(
+    [
+      ...terms.keywords.slice(0, KEY_TERMS),
+      ...terms.issueKeys,
+      filter && `jql:${filter}`,
+      terms.prefer && `prefer:${terms.prefer}`,
+    ].filter((part): part is string => Boolean(part)),
+  );
 }

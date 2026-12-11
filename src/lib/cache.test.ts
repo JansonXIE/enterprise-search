@@ -182,7 +182,7 @@ test('stableKey 不会把不同词拼接冲突成同一个 key', () => {
 
 // === 检索缓存 key ===
 
-const terms = (over: Partial<{ keywords: string[]; issueKeys: string[] }> = {}) => ({
+const terms = (over: Partial<{ keywords: string[]; issueKeys: string[]; jiraJql: string; prefer: string }> = {}) => ({
   keywords: [] as string[],
   issueKeys: [] as string[],
   ...over,
@@ -220,6 +220,32 @@ test('cacheKey 包含 issue key', () => {
 
 test('cacheKey 在无关键词无 issue key 时为空，调用方据此跳过缓存', () => {
   assert.equal(cacheKey(terms({ keywords: [], issueKeys: [] })), '');
+});
+
+test('cacheKey 区分不同的结构化过滤条件（同一批关键词、不同状态）', () => {
+  // 「谢剑醒未解决的」和「谢剑醒已解决的」关键词完全一样，过滤条件不同就是不同的问题
+  const unresolved = terms({
+    keywords: ['谢剑醒'],
+    jiraJql: 'assignee = "谢剑醒" AND statusCategory != Done',
+  });
+  const resolved = terms({
+    keywords: ['谢剑醒'],
+    jiraJql: 'assignee = "谢剑醒" AND statusCategory = Done',
+  });
+  assert.notEqual(cacheKey(unresolved), cacheKey(resolved));
+});
+
+test('cacheKey 忽略过滤条件的空白差异', () => {
+  const a = terms({ keywords: ['谢剑醒'], jiraJql: 'assignee = "谢剑醒"   AND  statusCategory != Done' });
+  const b = terms({ keywords: ['谢剑醒'], jiraJql: ' assignee = "谢剑醒" AND statusCategory != Done ' });
+  assert.equal(cacheKey(a), cacheKey(b));
+});
+
+test('cacheKey 区分来源偏好', () => {
+  assert.notEqual(
+    cacheKey(terms({ keywords: ['iperf3'], prefer: 'jira' })),
+    cacheKey(terms({ keywords: ['iperf3'], prefer: 'confluence' })),
+  );
 });
 
 test('cacheKey 只取前两个关键词，多出来的词抖动不影响命中（实测遇到的真实情况）', () => {
